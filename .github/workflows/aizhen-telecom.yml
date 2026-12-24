@@ -1,0 +1,97 @@
+name: Aizhen Telecom to F-Droid
+
+on:
+  schedule:
+    - cron: "0 * * * *" # hourly
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Re-upload current version even if state says up to date"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aizhen-fdroid-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Restore last uploaded versionCode
+        uses: actions/cache/restore@v4
+        with:
+          path: .state
+          key: aizhen-state-${{ github.run_id }}
+          restore-keys: |
+            aizhen-state-
+
+      - name: Check upstream version
+        id: check
+        env:
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -H "Cache-Control: no-cache" \
+            "https://aizhen-93.github.io/Telecom/SpectrumInfo466_v1/aztapp_flag.txt?cacheBust=$(date +%s%3N)" \
+            -o flag.txt
+
+          version_code=$(sed -n 's/^Version:.*(\([0-9][0-9]*\)).*/\1/p' flag.txt | head -n1)
+          dllink=$(sed -n 's/^DLlink:[[:space:]]*//p' flag.txt | tr -d '\r' | sed 's/[[:space:]]*$//' | head -n1)
+
+          test -n "$version_code"
+          case "$dllink" in
+            https://aizhen-license.2010magnitude.workers.dev/*|https://aizhen-93.github.io/*) ;;
+            *) echo "Refusing unexpected DLlink: $dllink" >&2; exit 1 ;;
+          esac
+
+          last_code=0
+          if [ -f .state/version_code ]; then
+            last_code=$(cat .state/version_code)
+          fi
+          echo "Upstream versionCode=$version_code, last uploaded=$last_code"
+
+          if [ "$FORCE" = "true" ] || [ "$version_code" -gt "$last_code" ]; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
+          echo "dllink=$dllink" >> "$GITHUB_OUTPUT"
+
+      - name: Download APK
+        if: steps.check.outputs.new == 'true'
+        env:
+          DLLINK: ${{ steps.check.outputs.dllink }}
+        run: |
+          set -euo pipefail
+          curl -fSL "$DLLINK" -o aizhen-telecom.apk
+          test "$(head -c 2 aizhen-telecom.apk)" = "PK"
+          ls -lh aizhen-telecom.apk
+          sha256sum aizhen-telecom.apk
+
+      - name: Publish APK to fdroid-store
+        if: steps.check.outputs.new == 'true'
+        run: |
+          curl -fSL -X POST "https://repo.spookysrv.com/api/v1/apks/upload/a59e74e2-2bcc-41e4-b0ad-cc2fa80abef7" \
+            -H "Authorization: Bearer ${{ secrets.FDROID_DEPLOY_TOKEN }}" \
+            -F "file=@aizhen-telecom.apk"
+
+      - name: Record uploaded versionCode
+        if: steps.check.outputs.new == 'true'
+        env:
+          VERSION_CODE: ${{ steps.check.outputs.version_code }}
+        run: |
+          mkdir -p .state
+          printf '%s' "$VERSION_CODE" > .state/version_code
+
+      - name: Save last uploaded versionCode
+        if: steps.check.outputs.new == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .state
+          key: aizhen-state-${{ github.run_id }}
