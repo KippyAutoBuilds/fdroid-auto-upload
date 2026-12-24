@@ -82,16 +82,16 @@ jobs:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           tags: tag:github-actions
-          ping: ${{ vars.FDROID_TAILSCALE_HOST }}
+          ping: ${{ secrets.FDROID_TAILSCALE_HOST }}
 
       - name: Publish APK to fdroid-store
         if: steps.check.outputs.new == 'true'
         env:
-          FDROID_TAILSCALE_HOST: ${{ vars.FDROID_TAILSCALE_HOST }}
-          FDROID_TAILSCALE_PORT: ${{ vars.FDROID_TAILSCALE_PORT || '3000' }}
+          FDROID_TAILSCALE_HOST: ${{ secrets.FDROID_TAILSCALE_HOST }}
+          FDROID_TAILSCALE_PORT: ${{ secrets.FDROID_TAILSCALE_PORT || '3000' }}
         run: |
           set -euo pipefail
-          test -n "$FDROID_TAILSCALE_HOST" || { echo "Set repo variable FDROID_TAILSCALE_HOST (MagicDNS name or 100.x IP of the fdroid-store host)" >&2; exit 1; }
+          test -n "$FDROID_TAILSCALE_HOST" || { echo "Set repo secret FDROID_TAILSCALE_HOST (MagicDNS name or 100.x IP of the fdroid-store host)" >&2; exit 1; }
           curl -fSL -X POST "http://${FDROID_TAILSCALE_HOST}:${FDROID_TAILSCALE_PORT}/api/v1/apks/upload/a59e74e2-2bcc-41e4-b0ad-cc2fa80abef7" \
             -H "Authorization: Bearer ${{ secrets.FDROID_DEPLOY_TOKEN }}" \
             -F "file=@aizhen-telecom.apk"
